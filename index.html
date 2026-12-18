@@ -11,7 +11,7 @@
 :root{color-scheme:dark;font:16px/1.5 system-ui,sans-serif;background:#090e16;color:#eef4ff}
 *{box-sizing:border-box}[hidden]{display:none!important}
 body{margin:0}main{display:grid;place-items:center;min-height:100vh;min-height:100dvh;padding:18px;background:radial-gradient(ellipse at 50% 0,#183558,transparent 66%)}
-form{max-width:420px;width:100%;background:#111a27;border:1px solid #30445f;border-radius:19px;padding:clamp(20px,5vw,34px);box-shadow:0 18px 70px #0005}
+.panel{max-width:420px;width:100%;background:#111a27;border:1px solid #30445f;border-radius:19px;padding:clamp(20px,5vw,34px);box-shadow:0 18px 70px #0005}
 svg{width:42px;height:42px}h1{margin:12px 0 8px;font-size:29px;letter-spacing:-.04em}
 p{color:#b4c5d9;margin:0 0 17px;font-size:14px}
 label{font-size:14px}input,button{font:inherit;min-height:44px;border-radius:10px;border:1px solid #435773}
@@ -22,25 +22,38 @@ button{cursor:pointer;font-weight:650}form button{width:100%;background:#99c8ff;
 .entry input{min-width:0}
 #show{margin:0;width:auto;padding:0 12px;background:#203653;color:#cfe5ff}
 #hint{font-size:13px;margin:8px 0 2px}
+#bypass{display:block;width:100%;margin-top:8px;color:#add5ff;background:transparent;border:none;font-size:14px}
+#paste{border:1px dashed #89bffc;border-radius:10px;background:#0c1420;padding:14px;color:#b4c5d9;text-align:center}
+#paste:empty::before{content:'Paste here to unlock';pointer-events:none}
+#paste:focus{outline:2px solid #89bffc}
+#account{position:absolute;width:1px;height:1px;min-height:0;padding:0;clip-path:inset(50%);overflow:hidden}
 #view{height:100vh;height:100dvh;display:flex;flex-direction:column}
 header{display:flex;gap:6px;align-items:center;border-bottom:1px solid #213148;background:#0d1724;padding:env(safe-area-inset-top) max(9px,env(safe-area-inset-right)) 0 max(11px,env(safe-area-inset-left))}
 header span{font-size:12px;line-height:1.25;color:#a7bdd7;flex:1}header button{color:#9ac9ff;border:none;background:none;padding:5px 7px;font-size:13px}
 iframe{width:100%;border:0;flex:1;background:#090e16}
 </style>
 <main id="gate">
-<form id="login">
+<div class="panel">
 <svg viewBox="0 0 42 42" fill="none" aria-hidden="true"><rect width="42" height="42" rx="11" fill="#223f62"/><path d="M13 20v-4a8 8 0 0 1 16 0v4M11 20h20v13H11zM21 25v3" stroke="#abcefa" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round"/></svg>
 <h1>Closing View</h1>
-<p>Scan the QR code in <b>Pair phone.html</b> on your Mac with your phone camera, or use <b>Copy access key</b> on that page and paste below.</p>
+<p>Scan your Mac’s private QR code or use the saved login for <b>Closing View</b>.</p>
+<form id="login" method="post" autocomplete="on">
+<input id="account" name="username" autocomplete="username" value="Closing View" aria-label="Account" type="text" readonly tabindex="-1">
 <label for="key">Access key or private link</label>
 <div class="entry">
-<input type="password" id="key" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="hint message" required>
+<input type="password" id="key" name="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="hint message" required>
 <button type="button" id="show" aria-controls="key">Show</button>
 </div>
 <p id="hint">The 43-character key is case-sensitive.</p>
 <button id="open">Unlock</button>
+</form>
+<div id="direct" hidden>
+<p>Use <b>Copy access key</b> in Pair phone.html on your Mac. Paste here to unlock directly, bypassing saved passwords.</p>
+<div id="paste" role="textbox" contenteditable="true" aria-label="Paste access key to unlock" spellcheck="false" autocorrect="off" autocapitalize="none" data-1p-ignore data-lpignore="true"></div>
+</div>
+<button id="bypass" type="button">Paste without autofill</button>
 <p id="message" role="alert"></p>
-</form></main>
+</div></main>
 <div id="view" hidden>
 <header><span id="status" role="status"></span><button id="remember" title="Save access in this browser on a trusted personal device">Remember device</button><button id="lock">Lock</button></header>
 <iframe title="Private dashboard" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe></div>
@@ -65,8 +78,11 @@ function saved(action,key){
   });
 }
 function normalizeKey(value){
-  const raw=value.trim().replace(/^https:\/\/jake-da-snake\.github\.io\/closing-view\/?(?:\?[^#]*)?#/i,'').replace(/^#/,'');
-  return raw.replace(/[\s\u200B-\u200D\uFEFF]/g,'').replace(/[\u2010-\u2014\u2212]/g,'-').replace(/=$/,'');
+  let raw=value.trim();
+  try{raw=decodeURIComponent(raw)}catch{}
+  return raw.replace(/[\s\u00ad\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g,'')
+    .replace(/^https:\/\/jake-da-snake\.github\.io\/closing-view\/?(?:\?[^#]*)?#/i,'').replace(/^#/,'')
+    .replace(/[+\u2010-\u2014\u2212]/g,'-').replaceAll('/','_').replace(/=$/,'');
 }
 function conceal(){
   $('key').type='password';$('show').textContent='Show';
@@ -76,9 +92,31 @@ $('show').onclick=()=>{
   else conceal();
 };
 $('key').oninput=()=>{$('message').textContent=''};
+function directMode(usePaste){
+  $('login').hidden=usePaste;$('direct').hidden=!usePaste;
+  $('bypass').textContent=usePaste?'Back to saved login':'Paste without autofill';
+  $('key').value='';conceal();$('message').textContent='';
+}
+$('bypass').onclick=()=>{
+  cancel();
+  directMode(!$('login').hidden);
+  $($('login').hidden?'paste':'key').focus();
+};
+// Process only a deliberate paste. Never insert clipboard contents into the DOM.
+$('paste').onbeforeinput=e=>e.preventDefault();
+$('paste').ondrop=e=>e.preventDefault();
+$('paste').onpaste=e=>{
+  e.preventDefault();
+  const value=e.clipboardData?.getData('text/plain');
+  if(value)unlock(value);
+  else $('message').textContent='Copy the access key as text and paste it here.';
+};
 async function decode(text){
   const bytes=Uint8Array.from(atob(text.replaceAll('-','+').replaceAll('_','/')+'='),c=>c.charCodeAt(0));
-  return crypto.subtle.importKey('raw',bytes,'AES-GCM',false,['decrypt']);
+  const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+  const id=Array.from(digest.slice(0,4),n=>n.toString(16).padStart(2,'0')).join('').toUpperCase();
+  const key=await crypto.subtle.importKey('raw',bytes,'AES-GCM',false,['decrypt']);
+  return {key,id};
 }
 function cancel(){
   generation++;
@@ -109,7 +147,7 @@ function dashboard(bytes){
     script=>script.replaceAll('location.hash','window.tabRoute.hash'));
   return new Blob([routed.replace('<script>',()=>setup+'<script>')],{type:'text/html;charset=utf-8'});
 }
-async function refresh(key,initial=false,remembered=false){
+async function refresh(key,initial=false,remembered=false,keyId=''){
   if(pending||!key)return;
   const attempt=generation,request=new AbortController();
   pending=request;
@@ -125,7 +163,8 @@ async function refresh(key,initial=false,remembered=false){
     const id=Array.from(bytes.slice(0,12)).join('-');
     if(attempt!==generation)return;
     if(last!==id){
-      problem=remembered?'Saved access failed. Scan the QR code on your Mac again, then tap Remember device.':'Could not unlock with this key. Use Copy access key in Pair phone.html or scan its QR code again.';
+      problem=remembered?'Saved access failed. Scan the QR code on your Mac again, then tap Remember device.':
+        'Could not unlock. Compare key ID '+keyId+' with Pair phone.html on your Mac. If different, replace the saved password using Copy access key. If they match, retry in a fresh tab.';
       const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12),additionalData:aad},key,bytes.slice(12));
       if(attempt!==generation)return;
       problem='Unlocked, but the dashboard could not open. Try Safari or Chrome.';
@@ -134,7 +173,7 @@ async function refresh(key,initial=false,remembered=false){
       if(source)URL.revokeObjectURL(source);
       source=next;frame.src=source;
       last=id;active=key;
-      $('gate').hidden=true;$('view').hidden=false;$('key').value='';conceal();$('message').textContent='';
+      $('gate').hidden=true;$('view').hidden=false;directMode(false);
       if(initial)$('remember').hidden=remembered;
     }
     $('status').textContent='Checked '+new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
@@ -142,7 +181,7 @@ async function refresh(key,initial=false,remembered=false){
     if(attempt!==generation)return;
     if(initial){
       $('message').textContent=problem;
-      if(!remembered && $('key').value){conceal();$('key').select()}
+      if(!remembered && !$('login').hidden && $('key').value){conceal();$('key').select()}
     }else $('status').textContent='Update unavailable · last snapshot shown';
   }finally{
     clearTimeout(timer);
@@ -154,12 +193,12 @@ async function unlock(value){
   cancel();
   const attempt=generation,text=normalizeKey(value);
   if(!/^[A-Za-z0-9_-]{43}$/.test(text)){
-    $('message').textContent='Paste the complete 43-character key or the private link from your QR code.';
+    $('message').textContent='Expected a 43-character key or a private QR link. Check that autofill selected Closing View.';
     return;
   }
   try{
-    const key=await decode(text);
-    if(generation===attempt)await refresh(key,true);
+    const {key,id}=await decode(text);
+    if(generation===attempt)await refresh(key,true,false,id);
   }catch(e){$('message').textContent='This browser could not open the key. Try the HTTPS site in Safari or Chrome.'}
 }
 $('login').onsubmit=e=>{e.preventDefault();unlock($('key').value)};
