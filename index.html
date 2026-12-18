@@ -18,6 +18,10 @@ label{font-size:14px}input,button{font:inherit;min-height:44px;border-radius:10p
 input{background:#0c1420;width:100%;padding:10px;margin-top:6px}
 button{cursor:pointer;font-weight:650}form button{width:100%;background:#99c8ff;color:#0b2036;margin:12px 0 0}
 #message{color:#ffbe96;margin:12px 0 0}
+.entry{display:flex;gap:7px;align-items:baseline}
+.entry input{min-width:0}
+#show{margin:0;width:auto;padding:0 12px;background:#203653;color:#cfe5ff}
+#hint{font-size:13px;margin:8px 0 2px}
 #view{height:100vh;height:100dvh;display:flex;flex-direction:column}
 header{display:flex;gap:6px;align-items:center;border-bottom:1px solid #213148;background:#0d1724;padding:env(safe-area-inset-top) max(9px,env(safe-area-inset-right)) 0 max(11px,env(safe-area-inset-left))}
 header span{font-size:12px;line-height:1.25;color:#a7bdd7;flex:1}header button{color:#9ac9ff;border:none;background:none;padding:5px 7px;font-size:13px}
@@ -27,8 +31,13 @@ iframe{width:100%;border:0;flex:1;background:#090e16}
 <form id="login">
 <svg viewBox="0 0 42 42" fill="none" aria-hidden="true"><rect width="42" height="42" rx="11" fill="#223f62"/><path d="M13 20v-4a8 8 0 0 1 16 0v4M11 20h20v13H11zM21 25v3" stroke="#abcefa" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round"/></svg>
 <h1>Closing View</h1>
-<p>Scan your private QR code on your Mac or enter your access key. This browser decrypts the latest snapshot.</p>
-<label>Access key<input type="password" id="key" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
+<p>Scan the QR code in <b>Pair phone.html</b> on your Mac with your phone camera, or use <b>Copy access key</b> on that page and paste below.</p>
+<label for="key">Access key or private link</label>
+<div class="entry">
+<input type="password" id="key" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="hint message" required>
+<button type="button" id="show" aria-controls="key">Show</button>
+</div>
+<p id="hint">The 43-character key is case-sensitive.</p>
 <button id="open">Unlock</button>
 <p id="message" role="alert"></p>
 </form></main>
@@ -38,9 +47,7 @@ iframe{width:100%;border:0;flex:1;background:#090e16}
 <script>
 'use strict';
 const $=id=>document.getElementById(id), frame=document.querySelector('iframe');
-let token=location.hash.slice(1);
-if(token)history.replaceState(null,'',location.pathname);
-let active=null, last='', busy=false, generation=0, source='', section='';
+let active=null, last='', pending=null, generation=0, source='', section='';
 const aad=new TextEncoder().encode('closing-view:v1');
 function saved(action,key){
   return new Promise((resolve,reject)=>{
@@ -49,59 +56,124 @@ function saved(action,key){
     req.onerror=()=>reject(req.error);
     req.onsuccess=()=>{
       const db=req.result,tx=db.transaction('access',action==='get'?'readonly':'readwrite'),store=tx.objectStore('access');
-      const op=action==='put'?store.put(key,'viewer'):store[action]('viewer');
+      let op;
+      try{op=action==='put'?store.put(key,'viewer'):store[action]('viewer')}
+      catch(e){db.close();reject(e);return}
       tx.oncomplete=()=>{resolve(op.result);db.close()};
       tx.onabort=()=>{reject(tx.error);db.close()};
     };
   });
 }
+function normalizeKey(value){
+  const raw=value.trim().replace(/^https:\/\/jake-da-snake\.github\.io\/closing-view\/?(?:\?[^#]*)?#/i,'').replace(/^#/,'');
+  return raw.replace(/[\s\u200B-\u200D\uFEFF]/g,'').replace(/[\u2010-\u2014\u2212]/g,'-').replace(/=$/,'');
+}
+function conceal(){
+  $('key').type='password';$('show').textContent='Show';
+}
+$('show').onclick=()=>{
+  if($('key').type==='password'){$('key').type='text';$('show').textContent='Hide'}
+  else conceal();
+};
+$('key').oninput=()=>{$('message').textContent=''};
 async function decode(text){
-  if (!/^[A-Za-z0-9_-]{43}$/.test(text))throw Error();
   const bytes=Uint8Array.from(atob(text.replaceAll('-','+').replaceAll('_','/')+'='),c=>c.charCodeAt(0));
   return crypto.subtle.importKey('raw',bytes,'AES-GCM',false,['decrypt']);
 }
-async function refresh(key,initial=false){
-  if(busy||!key)return;
-  const attempt=generation;
-  busy=true;$('open').disabled=true;
-  let fetched=false;
+function cancel(){
+  generation++;
+  if(pending)pending.abort();
+  pending=null;$('open').disabled=false;$('open').textContent='Unlock';
+}
+// WebKit can ignore hash navigation inside a sandboxed blob. Keep the
+// snapshot's tabs in memory instead, including the filter on data refresh.
+function dashboard(bytes){
+  const html=new TextDecoder().decode(bytes);
+  const setup=`<script>
+    window.tabRoute={
+      current:${JSON.stringify(section)},
+      get hash(){return this.current},
+      set hash(value){
+        const next=value.startsWith('#')?value:'#'+value;
+        if(next===this.current)return;
+        this.current=next;
+        window.dispatchEvent(new Event('hashchange'));
+      }
+    };
+    document.addEventListener('click',event=>{
+      const tab=event.target.closest('.tabs a[href^="#"]');
+      if(tab){event.preventDefault();window.tabRoute.hash=tab.getAttribute('href')}
+    });
+  <\/script>`;
+  const routed=html.replace(/<script>[\s\S]*?<\/script>/g,
+    script=>script.replaceAll('location.hash','window.tabRoute.hash'));
+  return new Blob([routed.replace('<script>',()=>setup+'<script>')],{type:'text/html;charset=utf-8'});
+}
+async function refresh(key,initial=false,remembered=false){
+  if(pending||!key)return;
+  const attempt=generation,request=new AbortController();
+  pending=request;
+  const timer=setTimeout(()=>request.abort(),20000);
+  if(initial){$('open').disabled=true;$('open').textContent='Unlocking…';$('message').textContent=''}
+  let problem='Could not load the snapshot. Check your connection and retry.';
   try{
-    const res=await fetch('./snapshot.bin',{cache:'no-store',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer'});
+    const res=await fetch('./snapshot.bin',{signal:request.signal,cache:'no-store',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer'});
     if(!res.ok)throw Error();
     const bytes=new Uint8Array(await res.arrayBuffer());
+    problem='The download is incomplete. Refresh the page and try again.';
+    if(bytes.length<=28||(bytes.length-28)%65536!==0)throw Error();
     const id=Array.from(bytes.slice(0,12)).join('-');
     if(attempt!==generation)return;
     if(last!==id){
-      fetched=true;
+      problem=remembered?'Saved access failed. Scan the QR code on your Mac again, then tap Remember device.':'Could not unlock with this key. Use Copy access key in Pair phone.html or scan its QR code again.';
       const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12),additionalData:aad},key,bytes.slice(12));
       if(attempt!==generation)return;
+      problem='Unlocked, but the dashboard could not open. Try Safari or Chrome.';
       const length=new DataView(plain).getUint32(0);
-      const next=URL.createObjectURL(new Blob([new Uint8Array(plain,4,length)],{type:'text/html;charset=utf-8'}));
+      const next=URL.createObjectURL(dashboard(new Uint8Array(plain,4,length)));
       if(source)URL.revokeObjectURL(source);
-      source=next;frame.src=source+section;
+      source=next;frame.src=source;
       last=id;active=key;
-      $('gate').hidden=true;$('view').hidden=false;$('key').value='';$('message').textContent='';
+      $('gate').hidden=true;$('view').hidden=false;$('key').value='';conceal();$('message').textContent='';
+      if(initial)$('remember').hidden=remembered;
     }
     $('status').textContent='Checked '+new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
   }catch(e){
     if(attempt!==generation)return;
     if(initial){
-      $('message').textContent=fetched?'Could not unlock this snapshot. Check the key or scan the QR code again.':'Could not load the snapshot. Check your connection and retry.';
+      $('message').textContent=problem;
+      if(!remembered && $('key').value){conceal();$('key').select()}
     }else $('status').textContent='Update unavailable · last snapshot shown';
-  }finally{busy=false;$('open').disabled=false}
+  }finally{
+    clearTimeout(timer);
+    if(pending===request){pending=null;$('open').disabled=false;$('open').textContent='Unlock'}
+  }
 }
-async function unlock(text){
-  try{await refresh(await decode(text.trim()),true)}
-  catch(e){$('message').textContent='Enter the full access key.'}
+async function unlock(value){
+  if(active)return;
+  cancel();
+  const attempt=generation,text=normalizeKey(value);
+  if(!/^[A-Za-z0-9_-]{43}$/.test(text)){
+    $('message').textContent='Paste the complete 43-character key or the private link from your QR code.';
+    return;
+  }
+  try{
+    const key=await decode(text);
+    if(generation===attempt)await refresh(key,true);
+  }catch(e){$('message').textContent='This browser could not open the key. Try the HTTPS site in Safari or Chrome.'}
 }
 $('login').onsubmit=e=>{e.preventDefault();unlock($('key').value)};
 $('remember').onclick=async()=>{
   if(!active||!confirm('Remember access on this personal device? Anyone using this browser could view your dashboard. Tap Lock to remove access.'))return;
-  try{await saved('put',active);$('remember').hidden=true;$('status').textContent='Saved on this device'}
-  catch(e){$('status').textContent='Could not save access'}
+  const attempt=generation;
+  try{
+    await saved('put',active);
+    if(!await saved('get'))throw Error();
+    if(generation===attempt){$('remember').hidden=true;$('status').textContent='Saved in this browser'}
+  }catch(e){if(generation===attempt)$('status').textContent='Could not save. Try a regular browser tab.'}
 };
 $('lock').onclick=async()=>{
-  generation++;active=null;last='';section='';frame.src='about:blank';
+  cancel();active=null;last='';section='';frame.src='about:blank';
   if(source)URL.revokeObjectURL(source);source='';
   $('view').hidden=true;$('gate').hidden=false;$('remember').hidden=false;
   try{await saved('delete')}catch(e){$('message').textContent='Could not confirm removal. Clear this site’s browser data on shared devices.'}
@@ -111,11 +183,20 @@ window.addEventListener('message',e=>{
 });
 setInterval(()=>{if(!document.hidden)refresh(active)},300000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh(active)});
+function pair(){
+  if(!location.hash)return false;
+  const code=location.hash.slice(1);
+  history.replaceState(null,'',location.pathname+location.search);
+  unlock(code);
+  return true;
+}
+window.addEventListener('hashchange',pair);
 (async()=>{
-  if(token){const code=token;token='';await unlock(code);return}
+  if(pair())return;
+  const attempt=generation;
   try{
     const key=await saved('get');
-    if(key&&!active){await refresh(key,true);if(active===key)$('remember').hidden=true}
+    if(key&&!active&&attempt===generation)await refresh(key,true,true);
   }catch(e){}
 })();
 </script>
