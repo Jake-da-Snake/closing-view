@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#090e16">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-src blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<title>Closing View</title>
+<style>
+:root{color-scheme:dark;font:16px/1.5 system-ui,sans-serif;background:#090e16;color:#eef4ff}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0}main{display:grid;place-items:center;min-height:100vh;min-height:100dvh;padding:18px;background:radial-gradient(ellipse at 50% 0,#183558,transparent 66%)}
+form{max-width:420px;width:100%;background:#111a27;border:1px solid #30445f;border-radius:19px;padding:clamp(20px,5vw,34px);box-shadow:0 18px 70px #0005}
+svg{width:42px;height:42px}h1{margin:12px 0 8px;font-size:29px;letter-spacing:-.04em}
+p{color:#b4c5d9;margin:0 0 17px;font-size:14px}
+label{font-size:14px}input,button{font:inherit;min-height:44px;border-radius:10px;border:1px solid #435773}
+input{background:#0c1420;width:100%;padding:10px;margin-top:6px}
+button{cursor:pointer;font-weight:650}form button{width:100%;background:#99c8ff;color:#0b2036;margin:12px 0 0}
+#message{color:#ffbe96;margin:12px 0 0}
+#view{height:100vh;height:100dvh;display:flex;flex-direction:column}
+header{display:flex;gap:6px;align-items:center;border-bottom:1px solid #213148;background:#0d1724;padding:env(safe-area-inset-top) max(9px,env(safe-area-inset-right)) 0 max(11px,env(safe-area-inset-left))}
+header span{font-size:12px;line-height:1.25;color:#a7bdd7;flex:1}header button{color:#9ac9ff;border:none;background:none;padding:5px 7px;font-size:13px}
+iframe{width:100%;border:0;flex:1;background:#090e16}
+</style>
+<main id="gate">
+<form id="login">
+<svg viewBox="0 0 42 42" fill="none" aria-hidden="true"><rect width="42" height="42" rx="11" fill="#223f62"/><path d="M13 20v-4a8 8 0 0 1 16 0v4M11 20h20v13H11zM21 25v3" stroke="#abcefa" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round"/></svg>
+<h1>Closing View</h1>
+<p>Scan your private QR code on your Mac or enter your access key. This browser decrypts the latest snapshot.</p>
+<label>Access key<input type="password" id="key" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
+<button id="open">Unlock</button>
+<p id="message" role="alert"></p>
+</form></main>
+<div id="view" hidden>
+<header><span id="status" role="status"></span><button id="remember" title="Save access in this browser on a trusted personal device">Remember device</button><button id="lock">Lock</button></header>
+<iframe title="Private dashboard" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe></div>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), frame=document.querySelector('iframe');
+let token=location.hash.slice(1);
+if(token)history.replaceState(null,'',location.pathname);
+let active=null, last='', busy=false, generation=0, source='', section='';
+const aad=new TextEncoder().encode('closing-view:v1');
+function saved(action,key){
+  return new Promise((resolve,reject)=>{
+    const req=indexedDB.open('closing-view-v1',1);
+    req.onupgradeneeded=()=>req.result.createObjectStore('access');
+    req.onerror=()=>reject(req.error);
+    req.onsuccess=()=>{
+      const db=req.result,tx=db.transaction('access',action==='get'?'readonly':'readwrite'),store=tx.objectStore('access');
+      const op=action==='put'?store.put(key,'viewer'):store[action]('viewer');
+      tx.oncomplete=()=>{resolve(op.result);db.close()};
+      tx.onabort=()=>{reject(tx.error);db.close()};
+    };
+  });
+}
+async function decode(text){
+  if (!/^[A-Za-z0-9_-]{43}$/.test(text))throw Error();
+  const bytes=Uint8Array.from(atob(text.replaceAll('-','+').replaceAll('_','/')+'='),c=>c.charCodeAt(0));
+  return crypto.subtle.importKey('raw',bytes,'AES-GCM',false,['decrypt']);
+}
+async function refresh(key,initial=false){
+  if(busy||!key)return;
+  const attempt=generation;
+  busy=true;$('open').disabled=true;
+  let fetched=false;
+  try{
+    const res=await fetch('./snapshot.bin',{cache:'no-store',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer'});
+    if(!res.ok)throw Error();
+    const bytes=new Uint8Array(await res.arrayBuffer());
+    const id=Array.from(bytes.slice(0,12)).join('-');
+    if(attempt!==generation)return;
+    if(last!==id){
+      fetched=true;
+      const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12),additionalData:aad},key,bytes.slice(12));
+      if(attempt!==generation)return;
+      const length=new DataView(plain).getUint32(0);
+      const next=URL.createObjectURL(new Blob([new Uint8Array(plain,4,length)],{type:'text/html;charset=utf-8'}));
+      if(source)URL.revokeObjectURL(source);
+      source=next;frame.src=source+section;
+      last=id;active=key;
+      $('gate').hidden=true;$('view').hidden=false;$('key').value='';$('message').textContent='';
+    }
+    $('status').textContent='Checked '+new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+  }catch(e){
+    if(attempt!==generation)return;
+    if(initial){
+      $('message').textContent=fetched?'Could not unlock this snapshot. Check the key or scan the QR code again.':'Could not load the snapshot. Check your connection and retry.';
+    }else $('status').textContent='Update unavailable · last snapshot shown';
+  }finally{busy=false;$('open').disabled=false}
+}
+async function unlock(text){
+  try{await refresh(await decode(text.trim()),true)}
+  catch(e){$('message').textContent='Enter the full access key.'}
+}
+$('login').onsubmit=e=>{e.preventDefault();unlock($('key').value)};
+$('remember').onclick=async()=>{
+  if(!active||!confirm('Remember access on this personal device? Anyone using this browser could view your dashboard. Tap Lock to remove access.'))return;
+  try{await saved('put',active);$('remember').hidden=true;$('status').textContent='Saved on this device'}
+  catch(e){$('status').textContent='Could not save access'}
+};
+$('lock').onclick=async()=>{
+  generation++;active=null;last='';section='';frame.src='about:blank';
+  if(source)URL.revokeObjectURL(source);source='';
+  $('view').hidden=true;$('gate').hidden=false;$('remember').hidden=false;
+  try{await saved('delete')}catch(e){$('message').textContent='Could not confirm removal. Clear this site’s browser data on shared devices.'}
+};
+window.addEventListener('message',e=>{
+  if(e.source===frame.contentWindow && typeof e.data==='string' && /^#(?:holdings|history|performance)[a-zA-Z0-9_.\/-]*$/.test(e.data))section=e.data;
+});
+setInterval(()=>{if(!document.hidden)refresh(active)},300000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh(active)});
+(async()=>{
+  if(token){const code=token;token='';await unlock(code);return}
+  try{
+    const key=await saved('get');
+    if(key&&!active){await refresh(key,true);if(active===key)$('remember').hidden=true}
+  }catch(e){}
+})();
+</script>
+</html>
