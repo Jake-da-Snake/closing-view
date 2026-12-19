@@ -6,7 +6,8 @@
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex,nofollow,noarchive">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-src blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
-<title>Closing View</title>
+<meta name="apple-mobile-web-app-title" content="Portfolio Pulse">
+<title>Portfolio Pulse</title>
 <style>
 :root{color-scheme:dark;font:16px/1.5 system-ui,sans-serif;background:#090e16;color:#eef4ff}
 *{box-sizing:border-box}[hidden]{display:none!important}
@@ -35,8 +36,8 @@ iframe{width:100%;border:0;flex:1;background:#090e16}
 <main id="gate">
 <div class="panel">
 <svg viewBox="0 0 42 42" fill="none" aria-hidden="true"><rect width="42" height="42" rx="11" fill="#223f62"/><path d="M13 20v-4a8 8 0 0 1 16 0v4M11 20h20v13H11zM21 25v3" stroke="#abcefa" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round"/></svg>
-<h1>Closing View</h1>
-<p>Scan your Mac’s private QR code or use the saved login for <b>Closing View</b>.</p>
+<h1>Portfolio Pulse</h1>
+<p>Scan your Mac’s private QR code or unlock with your saved access key.</p>
 <form id="login" method="post" autocomplete="on">
 <input id="account" name="username" autocomplete="username" value="Closing View" aria-label="Account" type="text" readonly tabindex="-1">
 <label for="key">Access key or private link</label>
@@ -193,7 +194,7 @@ async function unlock(value){
   cancel();
   const attempt=generation,text=normalizeKey(value);
   if(!/^[A-Za-z0-9_-]{43}$/.test(text)){
-    $('message').textContent='Expected a 43-character key or a private QR link. Check that autofill selected Closing View.';
+    $('message').textContent='Expected a 43-character key or a private QR link. Check that autofill selected your dashboard login.';
     return;
   }
   try{
