@@ -155,7 +155,7 @@ async function refresh(key,initial=false,remembered=false,keyId=''){
   if(initial){$('open').disabled=true;$('open').textContent='Unlocking…';$('message').textContent=''}
   let problem='Could not load the snapshot. Check your connection and retry.';
   try{
-    const res=await fetch('./snapshot.bin',{signal:request.signal,cache:'no-store',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer'});
+    const res=await fetch('./snapshot.bin?t='+Math.floor(Date.now()/60000),{signal:request.signal,cache:'no-store',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer'});
     if(!res.ok)throw Error();
     const bytes=new Uint8Array(await res.arrayBuffer());
     problem='The download is incomplete. Refresh the page and try again.';
@@ -220,7 +220,7 @@ $('lock').onclick=async()=>{
 window.addEventListener('message',e=>{
   if(e.source===frame.contentWindow && typeof e.data==='string' && /^#(?:holdings|history|performance)[a-zA-Z0-9_.\/-]*$/.test(e.data))section=e.data;
 });
-setInterval(()=>{if(!document.hidden)refresh(active)},300000);
+setInterval(()=>{if(!document.hidden)refresh(active)},60000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh(active)});
 function pair(){
   if(!location.hash)return false;
